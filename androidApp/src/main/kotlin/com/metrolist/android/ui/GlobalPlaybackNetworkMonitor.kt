@@ -36,6 +36,7 @@ class GlobalPlaybackNetworkMonitor(
                         network,
                         capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET),
                         capabilities.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR),
+                        capabilities.hasTransport(NetworkCapabilities.TRANSPORT_WIFI),
                     )
                 ) {
                     publish()
@@ -129,6 +130,7 @@ class GlobalPlaybackNetworkMonitor(
                         network,
                         capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET),
                         capabilities.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR),
+                        capabilities.hasTransport(NetworkCapabilities.TRANSPORT_WIFI),
                     )
                 }
             }
@@ -151,7 +153,7 @@ class GlobalPlaybackNetworkMonitor(
                             .joinToString("") { byte -> "%02x".format(byte) }
                     "network-$digest"
                 }
-            PlaybackNetworkStateAdapter.publish(scope, state.connected, state.isCellular)
+            PlaybackNetworkStateAdapter.publish(scope, state.connected, state.isCellular, state.isWifi)
         }
 }
 
@@ -162,6 +164,8 @@ internal class DefaultPlaybackNetworkState<T> {
     private var blocked = false
     var isCellular = false
         private set
+    var isWifi = false
+        private set
     val connected: Boolean get() = network != null && internet && !blocked
 
     fun available(value: T) {
@@ -170,17 +174,20 @@ internal class DefaultPlaybackNetworkState<T> {
         internet = false
         blocked = false
         isCellular = false
+        isWifi = false
     }
 
     fun capabilities(
         value: T,
         hasInternet: Boolean,
         isCellular: Boolean = false,
+        isWifi: Boolean = false,
     ): Boolean {
         if (network != value) return false
         // Android validation probes can fail even when YouTube is reachable.
         internet = hasInternet
         this.isCellular = isCellular
+        this.isWifi = isWifi
         return true
     }
 
@@ -199,6 +206,7 @@ internal class DefaultPlaybackNetworkState<T> {
         internet = false
         blocked = false
         isCellular = false
+        isWifi = false
         return true
     }
 }

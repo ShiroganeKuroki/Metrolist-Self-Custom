@@ -91,6 +91,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
@@ -473,6 +474,16 @@ class App :
                 }
         }
         get<CoroutineScope>().launch {
+            combine(
+                PlaybackNetworkStateStore.state.map { it.isWifi && it.connected }.distinctUntilChanged(),
+                snapshotFlow { Settings.shared.autoDownloadOnLikeWifiOnly }.distinctUntilChanged(),
+            ) { isWifi, autoDownloadOnLikeWifiOnly -> !autoDownloadOnLikeWifiOnly || isWifi }
+                .distinctUntilChanged()
+                .collect {
+                    get<SongDownloadManager>().onDownloadNetworkPolicyChanged()
+                }
+        }
+        get<CoroutineScope>().launch {
             val settings = Settings.shared
             val location = Json.encodeToString(listOf(settings.audioCacheLocation, settings.downloadLocation, settings.customDownloadPath))
             val now = System.currentTimeMillis()
@@ -500,7 +511,7 @@ class App :
         }
         get<CoroutineScope>().launch {
             SongLikeState.newLikes.collect { song ->
-                if (Settings.shared.autoDownloadOnLike) get<SongDownloadManager>().download(song)
+                if (Settings.shared.autoDownloadOnLike) get<SongDownloadManager>().download(song, autoLikeDownload = true)
             }
         }
         get<CoroutineScope>().launch(Dispatchers.IO) {

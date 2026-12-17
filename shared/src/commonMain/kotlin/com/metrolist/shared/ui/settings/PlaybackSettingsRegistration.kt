@@ -359,6 +359,14 @@ internal fun SettingsUiRegistryBuilder.registerPlaybackSettings(host: SharedSett
                 description = stringResource(Res.string.remember_shuffle_and_repeat_desc),
                 checked = settings.rememberShuffleAndRepeat,
             ) { settings.rememberShuffleAndRepeat = it }
+            if (host.platform == SettingsPlatform.ANDROID) {
+                switch(
+                    id = "autoLikeAfterHalfway",
+                    title = stringResource(Res.string.auto_like_after_halfway),
+                    description = stringResource(Res.string.auto_like_after_halfway_desc),
+                    checked = settings.autoLikeAfterHalfway,
+                ) { settings.autoLikeAfterHalfway = it }
+            }
             switch(
                 id = "autoDownloadOnLike",
                 title = stringResource(Res.string.auto_download_on_like),
@@ -369,6 +377,14 @@ internal fun SettingsUiRegistryBuilder.registerPlaybackSettings(host: SharedSett
                 } else {
                     settings.autoDownloadOnLike = enabled
                 }
+            }
+            if (host.platform == SettingsPlatform.ANDROID && settings.autoDownloadOnLike) {
+                switch(
+                    id = "autoDownloadOnLikeWifiOnly",
+                    title = stringResource(Res.string.auto_download_on_like_wifi_only),
+                    description = stringResource(Res.string.auto_download_on_like_wifi_only_desc),
+                    checked = settings.autoDownloadOnLikeWifiOnly,
+                ) { settings.autoDownloadOnLikeWifiOnly = it }
             }
             if (host.platform != SettingsPlatform.IOS) {
                 switch(

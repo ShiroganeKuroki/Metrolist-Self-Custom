@@ -250,6 +250,15 @@ internal suspend fun observeAndroidScrobbles(
         }
 }
 
+private data class AutoLikePlaybackSample(
+    val song: SongItem?,
+    val playbackInstanceId: Long,
+    val positionMs: Long,
+    val durationMs: Long,
+    val isPlaying: Boolean,
+    val playbackSpeed: Float = 1f,
+)
+
 class MusicService :
     MediaLibraryService(),
     KoinComponent {
@@ -1314,7 +1323,112 @@ class MusicService :
         }
     }
 
+	private fun observeAutoLikeAfterHalfway() {
+		serviceScope.launch {
+			snapshotFlow { Settings.shared.autoLikeAfterHalfway }
+				.distinctUntilChanged()
+				.collectLatest { enabled ->
+					if (!enabled) return@collectLatest
+
+					var previousPlaybackKey: Pair<Long, String?>? = null
+					var previousPositionMs: Long? = null
+					var previousSampleTimeMs = 0L
+					var autoLikeTriggeredForPlayback = false
+
+					val playbackSample =
+						combine(
+							player.currentSong,
+							player.playbackInstanceId,
+							player.currentPosition,
+							player.duration,
+							player.isPlaying,
+						) { song, playbackInstanceId, positionMs, durationMs, isPlaying ->
+							AutoLikePlaybackSample(
+								song = song,
+								playbackInstanceId = playbackInstanceId,
+								positionMs = positionMs,
+								durationMs = durationMs,
+								isPlaying = isPlaying,
+							)
+						}
+
+					combine(
+						playbackSample,
+						player.playbackSpeed,
+					) { sample, speed ->
+						sample.copy(playbackSpeed = speed)
+					}.collect { sample ->
+						val sampleTimeMs = SystemClock.elapsedRealtime()
+						val playbackKey = sample.playbackInstanceId to sample.song?.id
+
+						if (playbackKey != previousPlaybackKey) {
+							previousPlaybackKey = playbackKey
+							previousPositionMs = sample.positionMs
+							previousSampleTimeMs = sampleTimeMs
+							autoLikeTriggeredForPlayback = false
+							return@collect
+						}
+
+						val previous = previousPositionMs
+						val elapsedMs =
+							(sampleTimeMs - previousSampleTimeMs).coerceAtLeast(0L)
+
+						previousPositionMs = sample.positionMs
+						previousSampleTimeMs = sampleTimeMs
+
+						val song = sample.song ?: return@collect
+
+						if (
+							autoLikeTriggeredForPlayback ||
+							!sample.isPlaying ||
+							sample.playbackInstanceId <= 0L ||
+							sample.durationMs <= 0L ||
+							song.isLive ||
+							song.isPodcast ||
+							song.isLocal ||
+							SongLikeState.isDisliked(song.id) ||
+							castManager.state.value.isConnected ||
+							AndroidDeviceConnect.manager.remote.isActive
+						) {
+							return@collect
+						}
+
+						val previousPosition = previous ?: return@collect
+						val halfwayPositionMs = sample.durationMs / 2L
+						val positionAdvanceMs = sample.positionMs - previousPosition
+
+						if (
+							previousPosition >= halfwayPositionMs ||
+							sample.positionMs < halfwayPositionMs ||
+							positionAdvanceMs <= 0L
+						) {
+							return@collect
+						}
+
+						val expectedAdvanceMs =
+							(elapsedMs * sample.playbackSpeed.coerceAtLeast(0.5f)).toLong()
+
+						val allowedDeviationMs = maxOf(750L, expectedAdvanceMs / 2L)
+
+						if (
+							kotlin.math.abs(positionAdvanceMs - expectedAdvanceMs) >
+							allowedDeviationMs
+						) {
+							return@collect
+						}
+
+						autoLikeTriggeredForPlayback = true
+
+						if (!SongLikeState.isLiked(song.id)) {
+							SongLikeState.addLike(song)
+						}
+					}
+				}
+		}
+	}
+
     private fun observePlaybackEvents() {
+        observeAutoLikeAfterHalfway()
         serviceScope.launch {
             combine(
                 player.isPlaying,
