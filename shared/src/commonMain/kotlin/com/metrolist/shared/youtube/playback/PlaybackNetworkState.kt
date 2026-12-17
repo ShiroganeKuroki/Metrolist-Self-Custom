@@ -8,6 +8,7 @@ data class PlaybackNetworkState(
     val scope: String,
     val connected: Boolean = true,
     val isCellular: Boolean = false,
+    val isWifi: Boolean = false,
 ) {
     init {
         require(scope.length <= 128) { "Network scope is too long" }
