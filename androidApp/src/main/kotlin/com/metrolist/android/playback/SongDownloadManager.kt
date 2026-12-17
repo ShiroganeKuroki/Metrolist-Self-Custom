@@ -30,7 +30,6 @@ import com.metrolist.shared.state.GlobalYouTubeRepository
 import com.metrolist.shared.storage.DownloadedPlaylists
 import com.metrolist.shared.storage.trackedDownloadPlaylistId
 import com.metrolist.shared.youtube.extraction.models.toContentHints
-import com.metrolist.shared.youtube.playback.PlaybackNetworkStateStore
 import com.metrolist.shared.youtube.playback.PlaybackResource
 import io.ktor.client.plugins.HttpRequestTimeoutException
 import kotlinx.coroutines.CancellationException
@@ -80,50 +79,6 @@ class SongDownloadManager(
 
     private fun readQueue(): List<DownloadRequest> = requestState.value
 
-    private fun canDownloadRequest(request: DownloadRequest): Boolean =
-        isAutoLikeDownloadAllowed(
-            autoLikeDownload = request.autoLikeDownload,
-            autoDownloadOnLikeWifiOnly = Settings.shared.autoDownloadOnLikeWifiOnly,
-            isWifi = PlaybackNetworkStateStore.current.let { it.isWifi && it.connected },
-        )
-
-    /** Defer auto-like downloads on non-Wi-Fi networks while leaving manual downloads untouched. */
-    internal fun onDownloadNetworkPolicyChanged() =
-        workerScope.launch {
-            queueRestored.await()
-            val network = PlaybackNetworkStateStore.current
-            val shouldDeferAutoLikes =
-                Settings.shared.autoDownloadOnLikeWifiOnly && !(network.isWifi && network.connected)
-            if (shouldDeferAutoLikes) {
-                synchronized(queueLock) {
-                    val runningIds =
-                        readQueue()
-                            .filter { it.state == DownloadQueueState.RUNNING && it.autoLikeDownload }
-                            .mapTo(mutableSetOf()) { it.song.id }
-                    if (runningIds.isNotEmpty()) {
-                        writeQueue(
-                            readQueue().map { request ->
-                                if (request.song.id in runningIds && request.state == DownloadQueueState.RUNNING) {
-                                    request.copy(
-                                        state = DownloadQueueState.QUEUED,
-                                        updatedAt = System.currentTimeMillis(),
-                                        downloadedBytes = 0L,
-                                        totalBytes = null,
-                                    )
-                                } else {
-                                    request
-                                }
-                            },
-                        )
-                        activeDownloads.values.filter { it.songId in runningIds }.forEach { it.control.cancel() }
-                    }
-                }
-                persistence.flush()
-                // The service may still have ordinary, manually requested downloads to process.
-            }
-            if (hasRunnableDownloads()) DownloadService.start(context)
-        }
-
     fun hasNotificationPermission(): Boolean =
         Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
             ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
@@ -157,7 +112,7 @@ class SongDownloadManager(
             }
             showAggregateNotification(force = true)
             persistence.flush()
-            if (hasRunnableDownloads()) DownloadService.start(context)
+            DownloadService.start(context)
         }
 
     fun cancel(song: SongItem) =
@@ -186,10 +141,10 @@ class SongDownloadManager(
         return audioCacheManager.clearDownloads()
     }
 
-    suspend fun download(song: SongItem, autoLikeDownload: Boolean = false): Boolean =
+    suspend fun download(song: SongItem): Boolean =
         withContext(Dispatchers.IO) {
             if (song.id.isBlank() || audioCacheManager.isDownloaded(song.id)) return@withContext false
-            val added = enqueue(listOf(song), autoLikeDownload = autoLikeDownload)
+            val added = enqueue(listOf(song))
             persistence.flush()
             if (added == 0) return@withContext false
             !hasRunnableDownloads() || DownloadService.start(context)
@@ -266,7 +221,7 @@ class SongDownloadManager(
 
     internal suspend fun hasRunnableDownloads(): Boolean {
         queueRestored.await()
-        return synchronized(queueLock) { readQueue().any { it.state.isRunnable && canDownloadRequest(it) } }
+        return synchronized(queueLock) { readQueue().any { it.state.isRunnable } }
     }
 
     internal fun queuedRequests(): List<DownloadRequest> = synchronized(queueLock) { readQueue() }
@@ -277,9 +232,7 @@ class SongDownloadManager(
             val (request, task, previousTask) =
                 synchronized(queueLock) {
                     val next =
-                        readQueue()
-                            .filter { it.state == DownloadQueueState.QUEUED && canDownloadRequest(it) }
-                            .minByOrNull { it.enqueuedAt }
+                        readQueue().filter { it.state == DownloadQueueState.QUEUED }.minByOrNull { it.enqueuedAt }
                             ?: return@withContext false
                     val task = DownloadTask(next.song.id, AudioDownloadControl())
                     val previousTask = activeDownloads.putIfAbsent(next.song.id, task)
@@ -302,11 +255,8 @@ class SongDownloadManager(
             val song = request.song
             var transferStarted = false
             try {
-                val currentRequest = queuedRequests().firstOrNull { it.song.id == song.id }
-                val currentState = currentRequest?.state
-                if (currentState == null || currentState == DownloadQueueState.CANCELLED || currentState == DownloadQueueState.PAUSED ||
-                    task.control.isCancelled || !canDownloadRequest(currentRequest)
-                ) {
+                val currentState = queuedRequests().firstOrNull { it.song.id == song.id }?.state
+                if (currentState == null || currentState == DownloadQueueState.CANCELLED || currentState == DownloadQueueState.PAUSED) {
                     return@withContext true
                 }
                 if (audioCacheManager.isDownloaded(song.id)) {
@@ -392,7 +342,7 @@ class SongDownloadManager(
                 writeQueue(retryDownloadQueue(readQueue(), songId))
             }
             persistence.flush()
-            if (hasRunnableDownloads()) DownloadService.start(context)
+            DownloadService.start(context)
         }
 
     fun dismissFailed() =
@@ -416,7 +366,6 @@ class SongDownloadManager(
         songs: List<SongItem>,
         trackedPlaylistId: String? = null,
         syncRevision: Long? = null,
-        autoLikeDownload: Boolean = false,
     ): Int {
         queueRestored.await()
         if (songs.isEmpty()) return 0
@@ -430,7 +379,7 @@ class SongDownloadManager(
                 val retained = if (starts) queue.filter { it.state == DownloadQueueState.CANCELLED } else queue
                 val merged =
                     if (trackedPlaylistId == null) {
-                        mergeDownloadQueue(retained, songs, System.currentTimeMillis(), autoLikeDownload)
+                        mergeDownloadQueue(retained, songs, System.currentTimeMillis())
                     } else {
                         mergeTrackedPlaylistDownloads(retained, songs, System.currentTimeMillis())
                     }
@@ -702,12 +651,6 @@ internal suspend fun <T : Any> downloadWithResourceRefresh(
 
 private const val DOWNLOAD_RESOURCE_ATTEMPTS = 2
 
-internal fun isAutoLikeDownloadAllowed(
-    autoLikeDownload: Boolean,
-    autoDownloadOnLikeWifiOnly: Boolean,
-    isWifi: Boolean,
-): Boolean = !autoLikeDownload || !autoDownloadOnLikeWifiOnly || isWifi
-
 internal fun pendingPlaylistDownloads(
     songs: List<SongItem>,
     downloadedIds: Set<String>,
@@ -813,22 +756,18 @@ internal fun mergeDownloadQueue(
     queue: List<DownloadRequest>,
     songs: List<SongItem>,
     enqueuedAt: Long,
-    autoLikeDownload: Boolean = false,
 ): List<DownloadRequest> {
     val requests = queue.toMutableList()
     val indexes = mutableMapOf<String, Int>()
     requests.forEachIndexed { index, request -> indexes.putIfAbsent(request.song.id, index) }
     songs.filterNot { it.isUnavailable || it.isLocal }.forEach { song ->
         val index = indexes[song.id]
-        val request = DownloadRequest(song = song, enqueuedAt = enqueuedAt, autoLikeDownload = autoLikeDownload)
+        val request = DownloadRequest(song = song, enqueuedAt = enqueuedAt)
         if (index == null) {
             indexes[song.id] = requests.size
             requests += request
         } else if (!requests[index].state.isRunnable) {
             requests[index] = request
-        } else if (!autoLikeDownload && requests[index].autoLikeDownload) {
-            // An explicit manual download should not inherit the Wi-Fi-only auto-like policy.
-            requests[index] = requests[index].copy(autoLikeDownload = false)
         }
     }
     return requests
@@ -839,7 +778,6 @@ internal data class DownloadRequest(
     val song: SongItem,
     val state: DownloadQueueState = DownloadQueueState.QUEUED,
     val enqueuedAt: Long,
-    val autoLikeDownload: Boolean = false,
     val updatedAt: Long = enqueuedAt,
     val downloadedBytes: Long = 0L,
     val totalBytes: Long? = null,

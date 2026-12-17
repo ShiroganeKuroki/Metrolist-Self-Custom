@@ -46,8 +46,6 @@ import com.metrolist.shared.constants.AudioTrackPlaybackParamsKey
 import com.metrolist.shared.constants.AutoBackupEnabledKey
 import com.metrolist.shared.constants.AutoBackupFrequencyKey
 import com.metrolist.shared.constants.AutoBackupLastSuccessEpochKey
-import com.metrolist.shared.constants.AutoDownloadOnLikeWifiOnlyKey
-import com.metrolist.shared.constants.AutoLikeAfterHalfwayKey
 import com.metrolist.shared.constants.AutoInstallUpdatesKey
 import com.metrolist.shared.constants.AutoPureBlackKey
 import com.metrolist.shared.constants.BlockAiSlopArtistsKey
@@ -668,9 +666,7 @@ class Settings(
     var audioCacheLocation by preference("INTERNAL")
     var downloadLocation by preference("INTERNAL")
     var customDownloadPath by preference("")
-    var autoLikeAfterHalfway by preference(AutoLikeAfterHalfwayKey, false)
     var autoDownloadOnLike by preference(false)
-    var autoDownloadOnLikeWifiOnly by preference(AutoDownloadOnLikeWifiOnlyKey, false)
     var autoDownloadSavedCollections by preference(false)
     var keepDownloadedPlaylistsJson by preference(KeepDownloadedPlaylistsJsonKey, "")
     var desktopStoppedDownloadIdsJson by preference(DesktopStoppedDownloadIdsJsonKey, "")

@@ -58,10 +58,6 @@ Desktop samples interface addresses, JVM proxy properties and the playback host 
 
 Hidden, idle windows sample and probe every 60 seconds. Leaving the hidden, idle state triggers a full snapshot. Android keeps its connectivity callbacks.
 
-On Android, the optional Wi-Fi-only policy applies only to downloads triggered by liking a song. Those requests stay queued on mobile data and become eligible when Wi-Fi is connected; explicit manual downloads remain eligible on any network. The policy is persisted with each queue request so it survives process restarts.
-
-On Android, the optional Auto-like after 50% setting adds a song to Liked Songs when normal playback crosses the halfway position. It ignores large position jumps across the threshold, skips podcasts, live streams and local files, and triggers at most once per playback instance. When Auto download on like is enabled, the existing Wi-Fi-only download policy still applies to the resulting like.
-
 Google Cast uses [receiver-pushed media status](https://developers.google.com/cast/docs/media/messages) and receiver volume status, with media and receiver status requests every 15 seconds as a fallback. Local position estimates update once per second only while playing without buffering; they never mark playback ended. Socket EOF and the existing 30-second read timeout still detect connection loss. Missing pushed state changes are recovered by the next fallback request.
 
 DLNA and Sonos poll position and transport every second while playing or transitioning, and every five seconds while paused or stopped. External pause, resume and stop are reflected on the next poll, within five seconds plus request time. Volume is fetched every 15 seconds and immediately after a local volume command. Five consecutive failed state polls still disconnect the session, so idle failure detection takes longer than during playback. FCast continues to use receiver events.
@@ -71,8 +67,6 @@ Desktop cast discovery runs only while the device picker and its window are visi
 ## Verification
 
 Run affected [platform checks](checks.md#platform-checks). Check both error-setting values, repeat modes, pause, local audio, synchronized playback and retry. For timers, check cancellation, unknown duration, crossfade and background/suspend behavior on each affected platform.
-
-On Android, enable Auto download on like and its Wi-Fi-only option. Like a song on mobile data and verify it stays queued; connect to Wi-Fi and verify it downloads. Also verify a manual download remains eligible on mobile data.
 
 For network monitoring, switch Wi-Fi, VPN routes and JVM proxies during playback and while hidden and idle. On Google Cast and DLNA/Sonos receivers, pause and resume with the TV remote, change volume locally and externally, seek, skip tracks, reach EOF and disconnect the receiver while playing and paused. Confirm playback position advances between Cast status messages. Keep the desktop picker open while hiding, minimizing and restoring its window; discovery must stop and restart without interrupting playback.
 
